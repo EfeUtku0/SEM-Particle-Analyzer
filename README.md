@@ -62,7 +62,7 @@ needs no internet to analyse. Once per launch it asks GitHub whether a newer
 version exists and shows an Update button if so. It installs nothing.
 
 **Windows (64-bit).** Take the zip from
-[**v1.2.0-windows**](https://github.com/EfeUtku0/SEM-Particle-Analyzer/releases/tag/v1.2.0-windows),
+[**v1.3.1-windows**](https://github.com/EfeUtku0/SEM-Particle-Analyzer/releases/tag/v1.3.1-windows),
 right-click it → "Extract All…" and start `SEM Particle Analyzer.exe` in the
 extracted folder. The first launch shows "Windows protected your PC". Click
 **More info → Run anyway** (the app is unsigned). The models are inside the
