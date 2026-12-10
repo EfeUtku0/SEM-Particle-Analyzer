@@ -1,0 +1,21 @@
+# The versions the macOS build is made and tested with, so the Windows build
+# does not pick up whatever is newest on the day it runs.
+cellpose==4.2.1.1
+certifi==2026.6.17
+easyocr==1.7.2
+fonttools==4.63.0
+matplotlib==3.11.0
+numpy==2.5.1
+opencv-python-headless==4.10.0.84
+pandas==3.0.3
+pillow==12.3.0
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
+PySide6==6.11.1
+PySide6_Addons==6.11.1
+PySide6_Essentials==6.11.1
+scikit-image==0.26.0
+scipy==1.18.0
+shiboken6==6.11.1
+torch==2.12.1
+torchvision==0.27.1

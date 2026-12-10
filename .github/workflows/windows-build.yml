@@ -1,0 +1,155 @@
+# Builds the Windows download on a GitHub Windows machine and checks it before
+# anyone gets it:
+#   1. the packaged app measures the same as the source, on a user profile with
+#      no model weights (they must come from the bundle, not a download);
+#   2. a first launch opens a window, holds the 8 example photos and closes cleanly;
+#   3. data written by the released version (old_ref) opens in the new build and
+#      is all still there after the new build saves it on close.
+# Run it from the Actions tab. With draft_release_tag set, the zip is attached
+# to a DRAFT release with that tag, which nobody sees until it is published.
+name: Windows build
+
+on:
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: "Released version whose data the new build must open"
+        default: "v1.2.0-windows"
+      draft_release_tag:
+        description: "Attach the zip to a draft release with this tag (empty: artifact only)"
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      SEMPA_UPDATE_CHECK: "0"
+      PY: .venv-cpu\Scripts\python.exe
+      CHECK: .github\ci\windows_check.py
+      EXE: dist\SEM Particle Analyzer\SEM Particle Analyzer.exe
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            .github/ci/constraints-windows.txt
+
+      - name: Install (CPU build of PyTorch)
+        run: |
+          python -m venv .venv-cpu
+          & $env:PY -m pip install --upgrade pip
+          & .venv-cpu\Scripts\pip install -r requirements.txt -c .github\ci\constraints-windows.txt
+          if ($LASTEXITCODE) { throw "pip install failed" }
+          & .venv-cpu\Scripts\pip list
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cellpose
+            ~\.EasyOCR
+          key: models-cpsam_v2-easyocr-v1
+
+      - name: Analyse an example from source (fetches the model weights once)
+        run: |
+          & $env:PY $env:CHECK analyze --app app --image sample_images\example-5-mixed.jpeg --out "$env:RUNNER_TEMP\source.json"
+          if ($LASTEXITCODE) { throw "source analysis failed" }
+          foreach ($f in "$HOME\.cellpose\models\cpsam_v2", "$HOME\.EasyOCR\model\craft_mlt_25k.pth", "$HOME\.EasyOCR\model\english_g2.pth") {
+            if (-not (Test-Path $f)) { throw "model weight missing: $f" }
+          }
+
+      - name: Build
+        run: |
+          & .venv-cpu\Scripts\pyinstaller --noconfirm --clean sem_analyzer.spec
+          if ($LASTEXITCODE) { throw "pyinstaller failed" }
+          if (-not (Test-Path $env:EXE)) { throw "no exe" }
+          "{0:N2} GB" -f ((Get-ChildItem "dist\SEM Particle Analyzer" -Recurse | Measure-Object Length -Sum).Sum / 1GB)
+
+      - name: Self-test the build on a fresh user profile
+        run: |
+          $prof = "$env:RUNNER_TEMP\fresh-profile"
+          New-Item -ItemType Directory -Force "$prof\AppData\Roaming" | Out-Null
+          $env:USERPROFILE = $prof
+          $env:APPDATA = "$prof\AppData\Roaming"
+          $env:SEMPA_SELFTEST = "$PWD\sample_images\example-5-mixed.jpeg"
+          $env:SEMPA_SELFTEST_OUT = "$env:RUNNER_TEMP\selftest.png"
+          $start = Get-Date
+          $p = Start-Process -FilePath $env:EXE -PassThru
+          if (-not $p.WaitForExit(5400000)) { $p.Kill(); throw "self-test still running after 90 min" }
+          "self-test took {0:N0} s" -f ((Get-Date) - $start).TotalSeconds
+          & $env:PY $env:CHECK selftest --log "$env:APPDATA\SEM Particle Analyzer\sem.log" --source "$env:RUNNER_TEMP\source.json"
+          if ($LASTEXITCODE) { throw "self-test check failed" }
+          $w = Get-Item "$prof\.cellpose\models\cpsam_v2"
+          if ($w.LastWriteTime -gt $start) { throw "the Cellpose weights were downloaded, not taken from the bundle" }
+          if (-not (Test-Path $env:SEMPA_SELFTEST_OUT)) { throw "no export written" }
+          "model weights came from the bundle; export written"
+
+      - name: First launch opens a window with the example photos
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\appdata-first"
+          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          & .github\ci\run_gui.ps1 -Exe $env:EXE -Settle 20
+          & $env:PY $env:CHECK firstrun --data "$env:APPDATA\SEM Particle Analyzer"
+          if ($LASTEXITCODE) { throw "first-run check failed" }
+
+      - name: Write user data with the released version (${{ inputs.old_ref }})
+        run: |
+          git worktree add "$env:RUNNER_TEMP\old" "${{ inputs.old_ref }}"
+          $env:APPDATA = "$env:RUNNER_TEMP\appdata-upgrade"
+          $env:SEMPA_TRAIN_DIR = "$env:RUNNER_TEMP\tr"
+          $env:SEMPA_GOLDEN_DIR = "$env:RUNNER_TEMP\gold"
+          New-Item -ItemType Directory -Force $env:APPDATA, "$env:RUNNER_TEMP\work" | Out-Null
+          & $env:PY $env:CHECK seed --app "$env:RUNNER_TEMP\old\app" --images "$env:RUNNER_TEMP\old\sample_images" --work "$env:RUNNER_TEMP\work" --out "$env:RUNNER_TEMP\seed.json"
+          if ($LASTEXITCODE) { throw "seeding failed" }
+          & $env:PY $env:CHECK fingerprint --app app --out "$env:RUNNER_TEMP\before.json"
+          if ($LASTEXITCODE) { throw "fingerprint failed" }
+
+      - name: The new build opens that data and keeps all of it
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\appdata-upgrade"
+          $env:SEMPA_TRAIN_DIR = "$env:RUNNER_TEMP\tr"
+          $env:SEMPA_GOLDEN_DIR = "$env:RUNNER_TEMP\gold"
+          Start-Sleep -Seconds 2
+          & .github\ci\run_gui.ps1 -Exe $env:EXE -Settle 30
+          $log = "$env:APPDATA\SEM Particle Analyzer\sem.log"
+          if (Test-Path $log) { Get-Content $log -Tail 40 }
+          & $env:PY $env:CHECK fingerprint --app app --out "$env:RUNNER_TEMP\after.json"
+          & $env:PY $env:CHECK compare --before "$env:RUNNER_TEMP\before.json" --after "$env:RUNNER_TEMP\after.json" --seed "$env:RUNNER_TEMP\seed.json"
+          if ($LASTEXITCODE) { throw "upgrade check failed" }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern "Traceback" -Quiet)) { throw "sem.log holds a traceback" }
+
+      - name: Zip
+        run: |
+          7z a -tzip -mx=5 SEM-Particle-Analyzer-Windows-x64.zip "dist\SEM Particle Analyzer" | Select-Object -Last 3
+          $size = (Get-Item SEM-Particle-Analyzer-Windows-x64.zip).Length
+          "zip {0:N2} GB" -f ($size / 1GB)
+          if ($size -ge 2GB) { throw "the zip is over GitHub's 2 GB limit for a release asset" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SEM-Particle-Analyzer-Windows-x64
+          path: SEM-Particle-Analyzer-Windows-x64.zip
+          retention-days: 7
+          compression-level: 0
+
+      - name: Attach to a draft release
+        if: ${{ inputs.draft_release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.draft_release_tag }}" SEM-Particle-Analyzer-Windows-x64.zip --draft --target $env:GITHUB_SHA --title "SEM Particle Analyzer ${{ inputs.draft_release_tag }}" --notes "Windows build from $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"

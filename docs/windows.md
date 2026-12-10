@@ -89,6 +89,15 @@ Compress-Archive "dist\SEM Particle Analyzer" SEM-Particle-Analyzer-windows.zip
 
 A GitHub release asset may be up to 2 GB.
 
+## Automated build
+
+`.github/workflows/windows-build.yml` does all of the above on a GitHub Windows
+machine. It builds from a CPU-only environment, runs the self-test on a user
+profile that has no model weights, opens and closes the app once on a fresh data
+folder, and checks that data written by the previous release opens in the new
+build and survives its save on close. Start it from the Actions tab. The zip
+comes out as a run artifact, and with a tag it is attached to a draft release.
+
 ## Installing the download
 
 Unzip anywhere and start `SEM Particle Analyzer.exe`. The app is unsigned, so
