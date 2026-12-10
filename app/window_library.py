@@ -730,9 +730,14 @@ class LibraryPanel:
         import json
         self._lib_ok = True
         self._relink_map = {}
+        # True once the tree came from the user's own library.json. Only then
+        # is "not in the tree" a choice the session restore must respect (see
+        # _load_session); a seeded or unreadable library is no such record.
+        self._lib_restored = False
         try:
             p = _library_path()
-            if not os.path.exists(p):
+            seeded = not os.path.exists(p)
+            if seeded:
                 # first launch ever: start on the example micrographs the app
                 # ships, so the first Analyze runs on material the networks were
                 # actually trained for (see sample_images)
@@ -789,6 +794,7 @@ class LibraryPanel:
             for node in data.get("tree", []):
                 build(node, root)
             self.tree.blockSignals(False)
+            self._lib_restored = not seeded
             self._restyle_rows()
             if self.current is None:
                 first = next(self._iter_image_items(), None)
@@ -847,8 +853,8 @@ class LibraryPanel:
 
     def _boot(self):
         """Startup order: rebuild the saved folder tree first, then restore the
-        analysis session (which only re-attaches analyses to images already here,
-        adding any stray analysed image that isn't in the tree)."""
+        analysis session (which only re-attaches analyses to images already here;
+        an analysed image the user removed from the tree stays out of it)."""
         self._load_library()
         self._load_session()
         # If any file was healed, the library was rewritten with the new paths

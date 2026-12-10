@@ -41,7 +41,7 @@ from window_layout import WindowLayout
 # below is for reading, not for resolution.
 
 
-def _prewarm_in_background():
+def _prewarm_in_background(mpl_ready=None):
     """Import the drawing libraries on a background thread once the window is up.
 
     They are kept out of startup on purpose (see charts.py and analyze.py), but
@@ -50,15 +50,27 @@ def _prewarm_in_background():
     not respond (measured 2026-09-24). Loading them while the user is still
     looking at the library pays it where nobody waits. Imports only: they are
     safe to race with the main thread (the import lock serialises them), which
-    the font baking in fonts.py would not be."""
+    the font baking in fonts.py would not be.
+
+    `mpl_ready` is set once matplotlib is in (or failed to load). The chart of
+    the photo restored at startup waits for it instead of importing matplotlib
+    itself: on a COLD launch (first after a restart, nothing in the disk cache)
+    that import takes seconds, and the main thread used to sit on the import
+    lock behind this thread for all of it — the beachball the user saw on every
+    first open (measured 2026-12-09: 1.0–1.7 s frozen in source, longer in the
+    bundle). A warm launch never showed it, which is why it hid so long."""
     import threading
 
     def work():
         try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot  # noqa: F401
-            import matplotlib.patches  # noqa: F401
+            try:
+                import matplotlib
+                matplotlib.use("Agg")
+                import matplotlib.pyplot  # noqa: F401
+                import matplotlib.patches  # noqa: F401
+            finally:
+                if mpl_ready is not None:
+                    mpl_ready.set()
             # the NAMES, not the packages: skimage loads lazily, so a bare
             # `import skimage.segmentation` loads nothing and the first click
             # still paid for scipy.ndimage and the rest
@@ -214,10 +226,14 @@ class MainWindow(LibraryPanel,      # the IMAGES panel: import, file, sort, sear
             app.sendPostedEvents()
             app.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
         self.repaint()
+        # made before the restore: the chart it queues must find it (see
+        # _prewarm_in_background and ResultsPanel._charts_waiting)
+        import threading
+        self._mpl_ready = threading.Event()
         self._boot()
         # …and only then load what the first click will need: racing the
         # restore for the interpreter just made both slower
-        _prewarm_in_background()
+        _prewarm_in_background(self._mpl_ready)
         # last, and late: one small request that must not compete with the
         # restore or the prewarm for the first seconds
         QtCore.QTimer.singleShot(3000, self._start_update_check)

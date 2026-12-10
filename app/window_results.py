@@ -693,10 +693,21 @@ class ResultsPanel:
     # height, the same in every tab), so the histogram lands in exactly the same
     # rectangle and never shifts when you switch chips — it just reaches down to
     # just above the Size-range row.
+    def _charts_waiting(self):
+        """True while matplotlib is still loading on the prewarm thread. The
+        caller tries again shortly instead of importing it here, which would
+        hold the window on the import lock for seconds on a cold launch (see
+        gui._prewarm_in_background)."""
+        ready = getattr(self, "_mpl_ready", None)
+        return ready is not None and not ready.is_set()
+
     def _render_result(self):
         target = getattr(self, "_result_target", None)
         if target is None or self._ps_active:
             return                              # Pattern × Size page is showing
+        if self._charts_waiting():
+            self._result_timer.start(100)
+            return
         w = max(60, self.result.width())
         # no height cap: the figure fills the whole space above the tiles, down to
         # just above the Size-range row, and renders at that box's real aspect so

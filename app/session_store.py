@@ -291,15 +291,27 @@ class SessionStore:
             self.review_meta.update(
                 {rk(k): v for k, v in data.get("review_meta", {}).items()
                  if rk(k) in results or os.path.exists(rk(k))})
-            self._add_paths(list(results))
+            # An analysis whose photo is no longer a row was REMOVED by the user:
+            # _remove_items keeps the analysis (so putting the photo back brings
+            # it along) but takes the row away. This used to put every such row
+            # back at the top of the library on each launch, so a removed photo
+            # could never stay removed (user report 2026-12-09: "I deleted them
+            # many times"). Rows come back only when there is no saved library
+            # to go by — first launch, or a library.json that could not be read —
+            # where the analyses are the only record of what was there.
+            if getattr(self, "_lib_restored", False):
+                shown = sum(1 for k in results if k in lib_paths)
+            else:
+                self._add_paths(list(results))
+                shown = len(results)
             # _add_paths only restyles when it actually adds a row, and on a normal
             # boot the library already holds every one of them — so the freshness
             # dots have to be asked for explicitly here.
             self._restyle_rows()
-            msg = f"Restored {len(results)} analysis(es) from the last session."
+            msg = f"Restored {shown} analysis(es) from the last session."
             if restored:
                 msg = ("The session file was damaged — restored "
-                       f"{len(results)} analysis(es) from its backup.")
+                       f"{shown} analysis(es) from its backup.")
             if rmap:            # the local, not self. — the attribute only
                                 # exists once _load_library has run, and this
                                 # bare access aborted the tail of the restore

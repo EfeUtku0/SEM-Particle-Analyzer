@@ -21,7 +21,7 @@ import sys
 import threading
 import urllib.request
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 
 REPO = "EfeUtku0/SEM-Particle-Analyzer"
 FEED = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
